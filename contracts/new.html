@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Новый договор — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const agent = IC.currentUser();
+const curator = IC.agentById(agent.curatorId) || {name:'Волкова М.С.'};
+
+const RISK_DEFS = [
+  { key:'damage_theft', label:'Ущерб + Хищение', desc:'Базовый риск, обязателен для оформления КАСКО', locked:true, rate:5.2 },
+  { key:'glass', label:'Замена стёкол без справок из ГИБДД', desc:'Упрощённая замена лобового/боковых стёкол', rate:0.4 },
+  { key:'gap', label:'GAP — защита от полной гибели/утраты ТС', desc:'Доплата разницы между страховой суммой и рыночной стоимостью', rate:0.6 },
+  { key:'equipment', label:'Доп. оборудование', desc:'Страхование установленного доп. оборудования', rate:0.3 },
+  { key:'roadside', label:'Помощь на дороге 24/7', desc:'Эвакуация, подвоз топлива, запуск двигателя', rate:0.2 },
+];
+
+const state = {
+  product: null,
+  contractNumber: 'ЧВК-' + Math.floor(100000+Math.random()*899999),
+  startDateTime: '',
+  termMonths: 12,
+  client: null,
+  vehicle: null,
+  driversUnlimited: true,
+  risks: ['damage_theft'],
+  insuredSum: 0,
+  premium: 0,
+  paymentType: '',
+  electronicPolicy: true,
+  rsaChecked: false,
+};
+
+let stepIdx = 0;
+function steps(){
+  if(!state.product) return ['product'];
+  return state.product === 'KASKO'
+    ? ['product','seller','main','client','vehicle','risks','calc','issue']
+    : ['product','seller','main','client','vehicle','calc','issue'];
+}
+const STEP_LABEL = { product:'Продукт', seller:'Заключение договора', main:'Основные данные', client:'Страхователь', vehicle:'Транспортное средство', risks:'Риски', calc:'Расчёт', issue:'Оформление' };
+
+function agentPayTypes(){
+  // Согласно таблице фискализации: ФЛ/ИП без ККТ / ЮЛ,ИП с ККТ / оплата клиентом
+  const list = [
+    {v:'card_site', l:'Оплата картой через сайт Инсайт (клиент)'},
+    {v:'cashin_client', l:'Оплата через cash-in терминал от Клиента'},
+  ];
+  if(agent.hasKKT){
+    list.push({v:'cashless_agent', l:'Безналичная оплата от Агента в Компанию (чек ККТ)'});
+  } else {
+    list.push({v:'receipt_a7', l:'Наличная оплата Агенту от Клиента (квитанция А7)'});
+    if(agent.agentType==='IP') list.push({v:'cashless_agent', l:'Безналичная оплата от Агента в Компанию'});
+  }
+  list.push({v:'cashin_agent', l:'Оплата через cash-in терминал от Агента'});
+  return list;
+}
+
+/* ---------------- Client picker ---------------- */
+function openClientPicker(kindFilter){
+  const host = document.createElement('div');
+  host.className = 'overlay show';
+  host.innerHTML = `
+    <div class="modal wide">
+      <div class="modal-head"><h2>Поиск лица</h2><button class="modal-close">&times;</button></div>
+      <div class="field"><label>ФИО / наименование</label><input type="text" id="cp-q" placeholder="Начните вводить..."></div>
+      <div class="result-list" id="cp-results"></div>
+      <div class="divider"></div>
+      <button class="btn btn-outline btn-block" id="cp-new">+ Создать нового</button>
+      <div id="cp-form" style="display:none;margin-top:14px"></div>
+      <div class="modal-foot"><button class="btn btn-ghost js-cancel">Отмена</button></div>
+    </div>`;
+  document.body.appendChild(host);
+  host.querySelector('.modal-close').onclick = host.querySelector('.js-cancel').onclick = ()=>host.remove();
+
+  function renderResults(q){
+    const res = IC.DB.clients.filter(c=> (!kindFilter || c.kind===kindFilter) && c.name.toLowerCase().includes(q.toLowerCase()));
+    host.querySelector('#cp-results').innerHTML = res.map(c=>`
+      <div class="result-item" data-id="${c.id}"><b>${c.name}</b><span>${c.kind==='UL' ? 'ИНН '+c.inn : 'Дата рождения '+IC.dateRu(c.birth)+' · '+c.passport}</span></div>
+    `).join('') || `<div class="result-item small muted">Ничего не найдено — создайте новую карточку</div>`;
+    host.querySelectorAll('.result-item[data-id]').forEach(el=>{
+      el.onclick = ()=>{ state.client = IC.DB.clients.find(c=>c.id===el.dataset.id); host.remove(); render(); };
+    });
+  }
+  renderResults('');
+  host.querySelector('#cp-q').addEventListener('input', e=>renderResults(e.target.value));
+
+  host.querySelector('#cp-new').onclick = ()=>{
+    const isUL = kindFilter === 'UL';
+    host.querySelector('#cp-form').style.display = 'block';
+    host.querySelector('#cp-form').innerHTML = isUL ? `
+      <div class="field"><label class="req">Наименование организации</label><input id="nf-name"></div>
+      <div class="field-row"><div class="field"><label class="req">ИНН</label><input id="nf-inn"></div><div class="field"><label class="req">ОГРН</label><input id="nf-ogrn"></div></div>
+      <div class="field-row"><div class="field"><label class="req">Телефон</label><input id="nf-phone" placeholder="+7 ..."></div><div class="field"><label class="req">E-mail</label><input id="nf-email"></div></div>
+      <div class="field"><label class="req">Юридический адрес</label><input id="nf-addr"></div>
+      <button class="btn btn-primary btn-block" id="nf-save">Создать и выбрать</button>
+    ` : `
+      <div class="field"><label class="req">ФИО</label><input id="nf-name"></div>
+      <div class="field-row"><div class="field"><label class="req">Дата рождения</label><input type="date" id="nf-birth"></div><div class="field"><label class="req">Паспорт (серия и номер)</label><input id="nf-passport" placeholder="45 12 665521"></div></div>
+      <div class="field-row"><div class="field"><label class="req">Телефон</label><input id="nf-phone" placeholder="+7 ..."></div><div class="field"><label class="req">E-mail</label><input id="nf-email"></div></div>
+      <div class="field"><label class="req">Адрес регистрации</label><input id="nf-addr"></div>
+      <button class="btn btn-primary btn-block" id="nf-save">Создать и выбрать</button>
+    `;
+    host.querySelector('#nf-save').onclick = ()=>{
+      const name = host.querySelector('#nf-name').value.trim();
+      if(!name){ IC.toast('Заполните обязательные поля','err'); return; }
+      const c = isUL ? {
+        id: IC.uid('cl'), kind:'UL', name,
+        inn: host.querySelector('#nf-inn').value, ogrn: host.querySelector('#nf-ogrn').value,
+        phone: host.querySelector('#nf-phone').value, email: host.querySelector('#nf-email').value, addr: host.querySelector('#nf-addr').value,
+      } : {
+        id: IC.uid('cl'), kind:'FL', name,
+        birth: host.querySelector('#nf-birth').value, passport: host.querySelector('#nf-passport').value,
+        phone: host.querySelector('#nf-phone').value, email: host.querySelector('#nf-email').value, addr: host.querySelector('#nf-addr').value,
+      };
+      IC.DB.clients.push(c); IC.saveDB(IC.DB);
+      state.client = c; host.remove(); render();
+      IC.toast('Страхователь создан и добавлен в договор','ok');
+    };
+  };
+}
+
+/* ---------------- Vehicle picker ---------------- */
+function openVehiclePicker(){
+  const host = document.createElement('div');
+  host.className = 'overlay show';
+  host.innerHTML = `
+    <div class="modal wide">
+      <div class="modal-head"><h2>Поиск транспортного средства</h2><button class="modal-close">&times;</button></div>
+      <div class="field"><label>VIN / госномер / марка</label><input type="text" id="vp-q" placeholder="Начните вводить..."></div>
+      <div class="result-list" id="vp-results"></div>
+      <div class="divider"></div>
+      <button class="btn btn-outline btn-block" id="vp-new">+ Добавить новое ТС</button>
+      <div id="vp-form" style="display:none;margin-top:14px"></div>
+      <div class="modal-foot"><button class="btn btn-ghost js-cancel">Отмена</button></div>
+    </div>`;
+  document.body.appendChild(host);
+  host.querySelector('.modal-close').onclick = host.querySelector('.js-cancel').onclick = ()=>host.remove();
+
+  function renderResults(q){
+    q = q.toLowerCase();
+    const res = IC.DB.vehicles.filter(v=> !q || (v.vin+v.plate+v.mark+v.model).toLowerCase().includes(q));
+    host.querySelector('#vp-results').innerHTML = res.map(v=>`
+      <div class="result-item" data-id="${v.id}"><b>${v.mark} ${v.model}, ${v.year}</b><span>Госномер ${v.plate} · VIN ${v.vin}</span></div>
+    `).join('') || `<div class="result-item small muted">Ничего не найдено — добавьте новое ТС</div>`;
+    host.querySelectorAll('.result-item[data-id]').forEach(el=>{
+      el.onclick = ()=>{ state.vehicle = IC.DB.vehicles.find(v=>v.id===el.dataset.id); host.remove(); render(); };
+    });
+  }
+  renderResults('');
+  host.querySelector('#vp-q').addEventListener('input', e=>renderResults(e.target.value));
+
+  host.querySelector('#vp-new').onclick = ()=>{
+    host.querySelector('#vp-form').style.display = 'block';
+    host.querySelector('#vp-form').innerHTML = `
+      <div class="field-row">
+        <div class="field"><label class="req">Марка</label><input id="vf-mark"></div>
+        <div class="field"><label class="req">Модель</label><input id="vf-model"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label class="req">Год выпуска</label><input type="number" id="vf-year" value="2022"></div>
+        <div class="field"><label class="req">Мощность, л.с.</label><input type="number" id="vf-power" value="110"></div>
+      </div>
+      <div class="field"><label class="req">VIN / номер кузова</label><input id="vf-vin"></div>
+      <div class="field-row">
+        <div class="field"><label>Гос. рег. знак (если есть)</label><input id="vf-plate"></div>
+        <div class="field"><label>Цвет</label><input id="vf-color"></div>
+      </div>
+      <div class="field"><label>Пробег, км</label><input type="number" id="vf-mileage" value="0"></div>
+      <button class="btn btn-primary btn-block" id="vf-save">Добавить и выбрать</button>
+    `;
+    host.querySelector('#vf-save').onclick = ()=>{
+      const mark = host.querySelector('#vf-mark').value.trim();
+      const vin = host.querySelector('#vf-vin').value.trim();
+      if(!mark || !vin){ IC.toast('Заполните обязательные поля (марка, VIN)','err'); return; }
+      const v = {
+        id: IC.uid('v'), mark, model: host.querySelector('#vf-model').value,
+        year: +host.querySelector('#vf-year').value, vin, plate: host.querySelector('#vf-plate').value || '—',
+        power: +host.querySelector('#vf-power').value, color: host.querySelector('#vf-color').value,
+        mileage: +host.querySelector('#vf-mileage').value,
+      };
+      IC.DB.vehicles.push(v); IC.saveDB(IC.DB);
+      state.vehicle = v; host.remove(); render();
+      IC.toast('Транспортное средство добавлено и выбрано','ok');
+    };
+  };
+}
+
+/* ---------------- Premium calc ---------------- */
+function calcPremium(){
+  if(!state.vehicle) return 0;
+  const power = state.vehicle.power || 110;
+  if(state.product === 'KASKO'){
+    if(!state.insuredSum) state.insuredSum = Math.round(power * 9000 / 1000) * 1000;
+    let rate = state.risks.reduce((s,r)=> s + (RISK_DEFS.find(d=>d.key===r)?.rate||0), 0);
+    return Math.round(state.insuredSum * rate/100 / 10) * 10;
+  }
+  const base = state.product === 'OSAGO_UL' ? 6100 : 4118;
+  const territory = 1.3; // Москва
+  const powerCoef = power<=110?1: power<=150?1.3: power<=200?1.6:2;
+  const kbm = 1.0;
+  return Math.round(base * territory * powerCoef * kbm / 10) * 10;
+}
+
+/* ---------------- Render ---------------- */
+function stepStatusClass(i){ return i<stepIdx ? 'done' : (i===stepIdx ? 'active' : ''); }
+
+function render(){
+  const stepKeys = steps();
+  if(stepIdx >= stepKeys.length) stepIdx = stepKeys.length-1;
+  const key = stepKeys[stepIdx];
+
+  const stepsBar = stepKeys.map((k,i)=>`<div class="step ${stepStatusClass(i)}"><span class="n">${i+1}</span>${STEP_LABEL[k]}</div>`).join('');
+
+  let body = '';
+  let canNext = true;
+
+  if(key === 'product'){
+    body = `
+      <div class="grid cols-3">
+        ${[['OSAGO_FL','ОСАГО · Физическое лицо','Электронный полис ОСАГО для страхователя-гражданина'],
+           ['OSAGO_UL','ОСАГО · Юридическое лицо','Оформление ОСАГО для страхователя-организации'],
+           ['KASKO','КАСКО Моторс V2','Добровольное страхование автотранспорта с выбором рисков']]
+          .map(([v,t,d])=>`
+          <div class="card" style="cursor:pointer;border:2px solid ${state.product===v?'var(--green)':'transparent'}" onclick="selectProduct('${v}')">
+            <div class="section-title">${IC.icon('car')}<h3>${t}</h3></div>
+            <p class="muted small">${d}</p>
+          </div>`).join('')}
+      </div>`;
+    canNext = !!state.product;
+  }
+
+  else if(key === 'seller'){
+    body = `
+      <div class="grid cols-3">
+        <div class="field"><label>Продавец</label><input value="${agent.name}" disabled></div>
+        <div class="field"><label>Куратор</label><input value="${curator.name}" disabled></div>
+        <div class="field"><label>Подразделение</label><input value="Розничная сеть, ЦФО Москва" disabled></div>
+      </div>
+      <p class="help">Данные о продавце подтягиваются автоматически на основании учётной записи В2В.</p>`;
+  }
+
+  else if(key === 'main'){
+    body = `
+      <div class="grid cols-3">
+        <div class="field"><label>Номер договора (БСО)</label><input value="${state.contractNumber}" disabled></div>
+        <div class="field"><label class="req">Дата и время начала действия</label><input type="datetime-local" id="mf-start" value="${state.startDateTime}"></div>
+        <div class="field"><label>Срок действия</label>
+          <select id="mf-term">
+            <option value="12" ${state.termMonths==12?'selected':''}>12 месяцев</option>
+            <option value="6" ${state.termMonths==6?'selected':''}>6 месяцев</option>
+          </select>
+        </div>
+      </div>
+      <p class="help">Номер БСО присваивается автоматически, окончательный номер полис получит после проверки РСА.</p>`;
+  }
+
+  else if(key === 'client'){
+    const isUL = state.product === 'OSAGO_UL';
+    body = `
+      <div class="section-title"><h3>Страхователь</h3></div>
+      ${state.client ? `
+        <div class="picker-box filled">
+          <div class="info"><b>${state.client.name}</b><span>${state.client.kind==='UL' ? 'ИНН '+state.client.inn : IC.dateRu(state.client.birth)+' · '+state.client.passport}</span></div>
+          <button class="btn btn-outline btn-sm" onclick="openClientPicker('${isUL?'UL':'FL'}')">Изменить</button>
+        </div>` : `
+        <div class="picker-box">
+          <div class="info"><b>Страхователь не выбран</b><span>Найдите в базе или создайте новую карточку</span></div>
+          <button class="btn btn-primary btn-sm" onclick="openClientPicker('${isUL?'UL':'FL'}')">Найти/Добавить</button>
+        </div>`}
+      ${state.product!=='OSAGO_UL' ? `
+        <div class="check-row" style="margin-top:16px"><input type="checkbox" id="mf-unlimited" ${state.driversUnlimited?'checked':''}><label for="mf-unlimited">Без ограничений по числу водителей (мультидрайв)</label></div>` : ''}
+    `;
+    canNext = !!state.client;
+  }
+
+  else if(key === 'vehicle'){
+    body = `
+      <div class="section-title"><h3>Транспортное средство</h3></div>
+      ${state.vehicle ? `
+        <div class="picker-box filled">
+          <div class="info"><b>${state.vehicle.mark} ${state.vehicle.model}, ${state.vehicle.year}</b><span>Госномер ${state.vehicle.plate} · VIN ${state.vehicle.vin}</span><span>Мощность ${state.vehicle.power} л.с.</span></div>
+          <button class="btn btn-outline btn-sm" onclick="openVehiclePicker()">Изменить</button>
+        </div>` : `
+        <div class="picker-box">
+          <div class="info"><b>ТС не выбрано</b><span>Найдите в базе по VIN/госномеру или добавьте новое</span></div>
+          <button class="btn btn-primary btn-sm" onclick="openVehiclePicker()">Найти/Добавить</button>
+        </div>`}
+      <p class="help">Диагностическую карту необходимо указать для ТС в эксплуатации более 3 лет (проверяется на стороне СК).</p>
+    `;
+    canNext = !!state.vehicle;
+  }
+
+  else if(key === 'risks'){
+    body = `
+      <div class="section-title"><h3>Выбор рисков КАСКО</h3></div>
+      ${RISK_DEFS.map(r=>`
+        <div class="check-row">
+          <input type="checkbox" id="risk-${r.key}" data-key="${r.key}" ${state.risks.includes(r.key)?'checked':''} ${r.locked?'disabled':''}>
+          <label for="risk-${r.key}">${r.label}${r.locked?' <span class="badge badge-navy" style="margin-left:6px">обязателен</span>':''}<br><span class="muted small" style="font-weight:400">${r.desc}</span></label>
+        </div>`).join('')}
+      <div class="field" style="max-width:280px;margin-top:12px">
+        <label>Страховая сумма (оценка стоимости ТС)</label>
+        <input type="number" id="rf-sum" value="${state.insuredSum || Math.round((state.vehicle.power||110)*9000/1000)*1000}">
+      </div>
+    `;
+  }
+
+  else if(key === 'calc'){
+    state.premium = calcPremium();
+    const riskRows = state.product==='KASKO' ? state.risks.map(r=>{
+      const d = RISK_DEFS.find(x=>x.key===r); return `<div class="row"><span>${d?d.label:r}</span><span>${d?d.rate:'—'}%</span></div>`;
+    }).join('') : '';
+    body = `
+      <div class="grid cols-2">
+        <div>
+          <div class="section-title"><h3>Параметры расчёта</h3></div>
+          <div class="kv-list">
+            <div class="row"><span>Продукт</span><span>${IC.PRODUCT_LABEL[state.product]}</span></div>
+            <div class="row"><span>Территория</span><span>Москва (коэфф. 1.3)</span></div>
+            <div class="row"><span>Мощность ТС</span><span>${state.vehicle.power} л.с.</span></div>
+            ${state.product==='KASKO' ? `<div class="row"><span>Страховая сумма</span><span>${IC.money(state.insuredSum)}</span></div>` : `<div class="row"><span>КБМ</span><span>1.00 (класс 5)</span></div>`}
+          </div>
+          ${riskRows ? `<div class="divider"></div><div class="kv-list">${riskRows}</div>` : ''}
+        </div>
+        <div class="stat-tile" style="align-self:start">
+          <div class="label">Страховая премия</div>
+          <div class="value good" style="font-size:2.2rem">${IC.money(state.premium)}</div>
+          <div class="hint">Рассчитано автоматически по действующим тарифам</div>
+        </div>
+      </div>
+    `;
+  }
+
+  else if(key === 'issue'){
+    const payOpts = agentPayTypes();
+    body = `
+      <div class="grid cols-2">
+        <div>
+          <div class="section-title"><h3>Проверка РСА</h3></div>
+          <div class="progress-bar"><i id="rsa-bar" style="width:0%"></i></div>
+          <p class="small muted" id="rsa-status" style="margin-top:8px">Нажмите «Отправить на проверку РСА», чтобы продолжить.</p>
+          <button class="btn btn-outline btn-sm" id="rsa-btn" ${state.rsaChecked?'disabled':''}>Отправить на проверку РСА</button>
+        </div>
+        <div>
+          <div class="section-title"><h3>Оформление и оплата</h3></div>
+          ${state.product!=='OSAGO_UL' ? `<div class="check-row"><input type="checkbox" id="if-epolicy" ${state.electronicPolicy?'checked':''}><label for="if-epolicy">Электронный полис</label></div>` : ''}
+          <div class="field"><label class="req">Тип оплаты</label>
+            <select id="if-paytype" ${!state.rsaChecked?'disabled':''}>
+              <option value="">Выберите тип оплаты</option>
+              ${payOpts.map(o=>`<option value="${o.v}" ${state.paymentType===o.v?'selected':''}>${o.l}</option>`).join('')}
+            </select>
+          </div>
+          <p class="help">Список типов оплаты зависит от статуса агента (ФЛ/ИП/ЮЛ, наличие ККТ) согласно порядку фискализации.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  const isLast = stepIdx === stepKeys.length - 1;
+  document.getElementById('wizard-host').innerHTML = `
+    <div class="wizard-steps">${stepsBar}</div>
+    <div class="card">${body}</div>
+    <div style="display:flex;justify-content:space-between">
+      <button class="btn btn-ghost" id="backBtn" ${stepIdx===0?'disabled':''}>&larr; Назад</button>
+      ${isLast ? `<button class="btn btn-primary" id="issueBtn">${IC.icon('check')} Оформить и выпустить договор</button>`
+                : `<button class="btn btn-primary" id="nextBtn" ${canNext?'':'disabled'}>Далее &rarr;</button>`}
+    </div>
+  `;
+
+  document.getElementById('backBtn').onclick = ()=>{ stepIdx--; render(); };
+  if(!isLast){
+    document.getElementById('nextBtn').onclick = ()=>{ collectStep(key); stepIdx++; render(); };
+  } else {
+    document.getElementById('issueBtn').onclick = issueContract;
+    const rsaBtn = document.getElementById('rsa-btn');
+    if(rsaBtn) rsaBtn.onclick = runRsaCheck;
+    const paySel = document.getElementById('if-paytype');
+    if(paySel) paySel.onchange = e=> state.paymentType = e.target.value;
+    const epolicy = document.getElementById('if-epolicy');
+    if(epolicy) epolicy.onchange = e=> state.electronicPolicy = e.target.checked;
+  }
+}
+
+function selectProduct(p){
+  state.product = p;
+  if(!state.startDateTime){
+    const d = new Date(Date.now()+60*60*1000);
+    state.startDateTime = d.toISOString().slice(0,16);
+  }
+  render();
+}
+
+function collectStep(key){
+  if(key==='main'){
+    state.startDateTime = document.getElementById('mf-start').value || state.startDateTime;
+    state.termMonths = +document.getElementById('mf-term').value;
+  }
+  if(key==='client'){
+    const cb = document.getElementById('mf-unlimited');
+    if(cb) state.driversUnlimited = cb.checked;
+  }
+  if(key==='risks'){
+    document.querySelectorAll('[id^="risk-"]').forEach(cb=>{
+      const k = cb.dataset.key;
+      if(cb.checked && !state.risks.includes(k)) state.risks.push(k);
+      if(!cb.checked && state.risks.includes(k)) state.risks = state.risks.filter(x=>x!==k);
+    });
+    state.insuredSum = +document.getElementById('rf-sum').value;
+  }
+}
+
+function runRsaCheck(){
+  const bar = document.getElementById('rsa-bar');
+  const status = document.getElementById('rsa-status');
+  const btn = document.getElementById('rsa-btn');
+  btn.disabled = true;
+  status.textContent = 'Проверка в РСА выполняется…';
+  let pct = 0;
+  const t = setInterval(()=>{
+    pct += 20;
+    bar.style.width = pct+'%';
+    if(pct>=100){
+      clearInterval(t);
+      status.textContent = 'Проверка РСА пройдена';
+      state.rsaChecked = true;
+      const paySel = document.getElementById('if-paytype');
+      if(paySel) paySel.disabled = false;
+      IC.toast('Проверка РСА пройдена','ok');
+    }
+  }, 350);
+}
+
+function issueContract(){
+  if(!state.rsaChecked){ IC.toast('Дождитесь завершения проверки РСА','err'); return; }
+  if(!state.paymentType){ IC.toast('Выберите тип оплаты','err'); return; }
+  const start = state.startDateTime ? state.startDateTime.slice(0,10) : IC.todayISO();
+  const end = new Date(start); end.setMonth(end.getMonth()+state.termMonths);
+  const contract = {
+    id: IC.uid('c'),
+    number: (state.product==='KASKO' ? 'КАСКО-' : 'ОСАГО ') + state.contractNumber,
+    product: state.product,
+    agentId: agent.id,
+    clientId: state.client.id,
+    vehicleId: state.vehicle.id,
+    status: 'active',
+    startDate: start,
+    endDate: end.toISOString().slice(0,10),
+    premium: state.premium,
+    paid: true,
+    paymentType: state.paymentType,
+    createdAt: IC.todayISO(),
+  };
+  if(state.product==='KASKO') contract.risks = state.risks.slice();
+  IC.DB.contracts.push(contract);
+  IC.saveDB(IC.DB);
+  IC.toast('Договор оформлен и действует', 'ok');
+  setTimeout(()=> location.href = 'view.html?id='+contract.id, 500);
+}
+
+IC.layout('contracts', `<div id="wizard-host"></div>`, {title:'Новый договор'});
+render();
+</script>
+</body>
+</html>

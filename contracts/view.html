@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Договор — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const params = new URLSearchParams(location.search);
+const c = IC.DB.contracts.find(x=>x.id===params.get('id'));
+
+if(!c){
+  IC.layout('contracts', `<div class="card"><div class="empty-state">Договор не найден. <a href="list.html">Вернуться к списку</a></div></div>`, {title:'Договор'});
+} else {
+  const cl = IC.clientById(c.clientId);
+  const v = IC.vehicleById(c.vehicleId);
+  const agent = IC.agentById(c.agentId);
+  const curator = agent ? IC.agentById(agent.curatorId) : null;
+  const isKasko = c.product === 'KASKO';
+
+  const riskLabels = {
+    damage_theft:'Ущерб + Хищение (базовый риск)',
+    glass:'Замена стёкол без справок из ГИБДД',
+    gap:'GAP — страхование от полной гибели/утраты ТС',
+    equipment:'Доп. оборудование',
+    roadside:'Помощь на дороге 24/7',
+  };
+  const risksHtml = isKasko ? `
+    <div class="section-block">
+      <div class="section-title">${IC.icon('filecheck')}<h3>Риски по договору</h3></div>
+      <div class="kv-list">
+        ${(c.risks||[]).map(r=>`<div class="row"><span>${riskLabels[r]||r}</span><span>${IC.icon('check')}</span></div>`).join('')}
+      </div>
+    </div>` : '';
+
+  let actionsHtml = '';
+  if(c.status === 'awaiting_payment'){
+    actionsHtml = `<a class="btn btn-primary" href="../payments/index.html?contract=${c.id}">${IC.icon('wallet')} Перейти к оплате</a>`;
+  } else if(c.status === 'active' || c.status === 'overdue'){
+    actionsHtml = `<button class="btn btn-outline" id="printBtn">${IC.icon('doc')} Скачать полис (PDF)</button>`;
+    if(c.status === 'overdue'){
+      actionsHtml += ` <a class="btn btn-navy" href="../receivables/index.html">Перейти в ПДЗ</a>`;
+    }
+  }
+
+  const content = `
+    <div class="card-head">
+      <div><a href="list.html" class="small muted">&larr; К списку договоров</a><h2 style="margin-top:6px">${c.number} · ${IC.PRODUCT_LABEL[c.product]}</h2></div>
+      <div>${IC.badge(IC.CONTRACT_STATUS, c.status)}</div>
+    </div>
+    ${c.status==='overdue' ? `<div class="card" style="border:1.5px solid #f3c5cb;background:#fff7f8"><b style="color:var(--danger)">Внимание:</b> по договору образовалась просроченная задолженность. Оплатите премию в СК, чтобы снять блокировку.</div>` : ''}
+
+    <div class="grid cols-3">
+      <div class="card" style="grid-column: span 2">
+        <div class="section-block">
+          <div class="section-title"><h3>Информация о заключении договора</h3></div>
+          <div class="grid cols-3">
+            <div class="field"><label>Продавец</label><div>${agent?agent.name:'—'}</div></div>
+            <div class="field"><label>Куратор</label><div>${curator?curator.name:'—'}</div></div>
+            <div class="field"><label>Подразделение</label><div>Розничная сеть, ЦФО Москва</div></div>
+          </div>
+        </div>
+        <div class="section-block">
+          <div class="section-title"><h3>Основные данные договора</h3></div>
+          <div class="grid cols-3">
+            <div class="field"><label>Номер договора</label><div class="mono">${c.number}</div></div>
+            <div class="field"><label>Дата начала действия</label><div>${IC.dateRu(c.startDate)}</div></div>
+            <div class="field"><label>Дата окончания</label><div>${IC.dateRu(c.endDate)}</div></div>
+          </div>
+        </div>
+        <div class="section-block">
+          <div class="section-title"><h3>Страхователь</h3></div>
+          ${cl ? `<div class="picker-box filled"><div class="info"><b>${cl.name}</b><span>${cl.kind==='UL' ? ('ИНН '+cl.inn+' · ОГРН '+cl.ogrn) : ('Дата рождения '+IC.dateRu(cl.birth)+' · паспорт '+cl.passport)}</span><span>${cl.phone} · ${cl.email}</span><span>${cl.addr}</span></div></div>` : '—'}
+        </div>
+        <div class="section-block">
+          <div class="section-title"><h3>Транспортное средство</h3></div>
+          ${v ? `<div class="picker-box filled"><div class="info"><b>${v.mark} ${v.model}, ${v.year} г.</b><span>Госномер ${v.plate} · VIN ${v.vin}</span><span>Мощность ${v.power} л.с. · цвет ${v.color} · пробег ${v.mileage.toLocaleString('ru-RU')} км</span></div></div>` : '—'}
+        </div>
+        ${risksHtml}
+      </div>
+
+      <div class="card">
+        <div class="section-title"><h3>Расчёт премии</h3></div>
+        <div class="kv-list">
+          <div class="row"><span>Страховая премия</span><span>${IC.money(c.premium)}</span></div>
+          <div class="row"><span>Тип оплаты</span><span>${IC.PAYTYPE_LABEL[c.paymentType]||'—'}</span></div>
+          <div class="row"><span>Оплачен</span><span>${c.paid? 'Да' : 'Нет'}</span></div>
+        </div>
+        <div class="divider"></div>
+        <div style="display:flex;flex-direction:column;gap:10px">${actionsHtml}</div>
+      </div>
+    </div>
+  `;
+  IC.layout('contracts', content, {title:'Просмотр договора'});
+  const pb = document.getElementById('printBtn');
+  if(pb) pb.onclick = ()=> IC.toast('Полис сформирован и отправлен на email страхователя', 'ok');
+}
+</script>
+</body>
+</html>

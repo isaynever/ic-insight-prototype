@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Акты выполненных работ — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const all = IC.visible(IC.DB.acts);
+
+function renderRows(list){
+  if(!list.length) return `<tr class="no-hover"><td colspan="5"><div class="empty-state">Акты не найдены</div></td></tr>`;
+  return list.map(a=>{
+    const agent = IC.agentById(a.agentId);
+    return `<tr onclick="location.href='view.html?id=${a.id}'">
+      <td class="mono">${a.number}</td>
+      <td>${a.period}</td>
+      <td class="mono">${IC.money(a.amount)}</td>
+      <td>${IC.badge(IC.ACT_STATUS, a.status)}</td>
+      <td class="small muted">${agent?agent.name:''}</td>
+    </tr>`;
+  }).join('');
+}
+
+function applyFilters(){
+  const num = document.getElementById('f-number').value.trim().toLowerCase();
+  const status = document.getElementById('f-status').value;
+  let list = all.filter(a=>{
+    if(num && !a.number.toLowerCase().includes(num)) return false;
+    if(status && a.status !== status) return false;
+    return true;
+  });
+  document.getElementById('tbody').innerHTML = renderRows(list);
+}
+const statusOptions = Object.entries(IC.ACT_STATUS).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('');
+
+const content = `
+  <div class="filters">
+    <div class="field"><label>Номер акта</label><input type="text" id="f-number" placeholder="Например, АВР-2026"></div>
+    <div class="field"><label>Статус</label><select id="f-status"><option value="">Все статусы</option>${statusOptions}</select></div>
+    <button class="btn btn-navy" onclick="applyFilters()">${IC.icon('search')} Поиск</button>
+  </div>
+  <div class="card">
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead><tr><th>Номер акта</th><th>Период</th><th>Сумма</th><th>Статус</th><th>Продавец</th></tr></thead>
+        <tbody id="tbody">${renderRows(all)}</tbody>
+      </table>
+    </div>
+  </div>
+`;
+IC.layout('acts', content, {title:'Акты выполненных работ'});
+document.getElementById('f-number').addEventListener('input', applyFilters);
+document.getElementById('f-status').addEventListener('change', applyFilters);
+</script>
+</body>
+</html>

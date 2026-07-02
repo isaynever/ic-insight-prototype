@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Акт выполненных работ — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const params = new URLSearchParams(location.search);
+const a = IC.DB.acts.find(x=>x.id===params.get('id'));
+
+function renderContent(){
+  if(!a) return `<div class="card"><div class="empty-state">Акт не найден. <a href="list.html">Вернуться к списку</a></div></div>`;
+  let actions = '';
+  if(a.status === 'to_sign_pep'){
+    actions = `<button class="btn btn-primary" id="signBtn">${IC.icon('sign')} Подписать ПЭП</button>`;
+  } else if(a.status === 'signed'){
+    actions = `<a class="btn btn-primary" href="../payments/index.html?act=${a.id}">${IC.icon('wallet')} Перейти к оплате</a>`;
+  }
+  return `
+    <div class="card-head">
+      <div><a href="list.html" class="small muted">&larr; К списку актов</a><h2 style="margin-top:6px">Акт выполненных работ ${a.number}</h2></div>
+      ${IC.badge(IC.ACT_STATUS, a.status)}
+    </div>
+    <div class="grid cols-3">
+      <div class="card"><label>Период</label><div><b>${a.period}</b></div></div>
+      <div class="card"><label>Дата создания</label><div><b>${IC.dateRu(a.createdAt)}</b></div></div>
+      <div class="card"><label>Оплатить до</label><div><b>${IC.dateRu(a.dueDate)}</b></div></div>
+    </div>
+    <div class="card">
+      <div class="section-title"><h3>Сумма к выплате комиссионного вознаграждения</h3></div>
+      <div class="stat-tile" style="max-width:280px"><div class="label">Итого по акту</div><div class="value good">${IC.money(a.amount)}</div></div>
+      <p class="muted small" style="margin-top:12px">Акт формируется Центром расчётов с агентами по оплаченным и подписанным договорам, по которым сдана страховая документация в Компанию.</p>
+      <div class="divider"></div>
+      <div style="display:flex;gap:10px">${actions}</div>
+    </div>
+  `;
+}
+function bind(){
+  if(!a) return;
+  const signBtn = document.getElementById('signBtn');
+  if(signBtn) signBtn.onclick = ()=> IC.pepModal('Акт выполненных работ '+a.number, ()=>{ a.status='signed'; IC.saveDB(IC.DB); refresh(); });
+}
+function refresh(){ IC.layout('acts', renderContent(), {title:'Акт выполненных работ'}); bind(); }
+refresh();
+</script>
+</body>
+</html>

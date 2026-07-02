@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Вход — B2B портал агентов СК «Инсайт»</title>
+<link rel="icon" href="assets/img/logo.png">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <img class="logo" src="assets/img/logo.png" alt="СК Инсайт">
+    <h1>B2B портал агентов</h1>
+    <p class="muted small">Демонстрационный прототип. Выберите демо-профиль, чтобы войти — пароль не требуется.</p>
+    <div class="divider"></div>
+    <div id="accounts"></div>
+    <p class="small muted" style="margin-top:14px">Вход только для агентов и кураторов СК «Инсайт». Доступ восстанавливается через куратора.</p>
+  </div>
+</div>
+<script src="assets/js/seed.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+  (function(){
+    const wrap = document.getElementById('accounts');
+    IC.DB.users.forEach(u=>{
+      const roleLabel = u.role==='agent'
+        ? (u.agentType==='UL'?'Агент · юридическое лицо':(u.agentType==='IP'?'Агент · ИП':'Агент · физическое лицо')) + ' · ИКП ' + u.ikp
+        : 'Куратор агентской сети (сотрудник СК)';
+      const div = document.createElement('div');
+      div.className = 'demo-account';
+      div.innerHTML = `<div class="avatar ${u.role==='curator'?'navy':''}">${u.initials}</div>
+        <div><b>${u.name}</b><span>${roleLabel}</span></div>`;
+      div.onclick = ()=>{ IC.setSession(u.id); location.href = 'dashboard.html'; };
+      wrap.appendChild(div);
+    });
+  })();
+</script>
+</body>
+</html>

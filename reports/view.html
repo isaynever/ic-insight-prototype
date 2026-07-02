@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Отчёт агента — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const params = new URLSearchParams(location.search);
+const r = IC.DB.agentReports.find(x=>x.id===params.get('id'));
+const KV_MAP = {OSAGO_FL:10, OSAGO_UL:8, KASKO:15};
+
+function renderContent(){
+  if(!r){ return `<div class="card"><div class="empty-state">Отчёт не найден. <a href="list.html">Вернуться к списку</a></div></div>`; }
+  const agent = IC.agentById(r.agentId);
+  let total = 0, totalKv = 0, totalDue = 0;
+  const rows = r.contractIds.map(id=>{
+    const c = IC.DB.contracts.find(x=>x.id===id);
+    if(!c) return '';
+    const cl = IC.clientById(c.clientId);
+    const kvPct = KV_MAP[c.product] || 10;
+    const kv = Math.round(c.premium * kvPct/100);
+    const due = c.premium - kv;
+    total += c.premium; totalKv += kv; totalDue += due;
+    return `<tr class="no-hover" onclick="location.href='../contracts/view.html?id=${c.id}'" style="cursor:pointer">
+      <td class="mono">${c.number}</td><td>${IC.PRODUCT_LABEL[c.product]}</td><td>${cl?cl.name:'—'}</td>
+      <td class="mono">${IC.money(c.premium)}</td><td class="mono">${kvPct}% · ${IC.money(kv)}</td><td class="mono"><b>${IC.money(due)}</b></td>
+    </tr>`;
+  }).join('');
+
+  let actions = '';
+  if(r.status === 'to_sign_esign'){
+    actions = `
+      <button class="btn btn-primary" id="signBtn">${IC.icon('sign')} Подписать ЭЦП</button>
+      <button class="btn btn-outline" id="remarkBtn">Направить замечания</button>`;
+  } else if(r.status === 'remarks'){
+    actions = `<button class="btn btn-navy" id="replyBtn">Получить ответ от Компании</button>`;
+  } else if(r.status === 'signed'){
+    actions = `<button class="btn btn-navy" id="postBtn">Отметить как проведён (выгрузка в 1С)</button>`;
+  } else if(r.status === 'posted' || r.status === 'partially_paid'){
+    actions = `<a class="btn btn-primary" href="../payments/index.html?report=${r.id}">${IC.icon('wallet')} Перейти к оплате</a>`;
+  }
+
+  return `
+    <div class="card-head">
+      <div><a href="list.html" class="small muted">&larr; К списку отчётов</a><h2 style="margin-top:6px">Отчёт агента ${r.number}</h2></div>
+      ${IC.badge(IC.REPORT_STATUS, r.status)}
+    </div>
+    <div class="grid cols-3">
+      <div class="card"><label>Период</label><div><b>${r.period}</b></div></div>
+      <div class="card"><label>Дата создания</label><div><b>${IC.dateRu(r.createdAt)}</b></div></div>
+      <div class="card"><label>Оплатить до</label><div><b>${IC.dateRu(r.dueDate)}</b></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Договоры в отчёте</h2><span class="muted small">${r.contractIds.length} договор(а/ов)</span></div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Номер</th><th>Продукт</th><th>Страхователь</th><th>Премия</th><th>КВ</th><th>К перечислению</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr><td colspan="3">Итого</td><td class="mono">${IC.money(total)}</td><td class="mono">${IC.money(totalKv)}</td><td class="mono">${IC.money(totalDue)}</td></tr></tfoot>
+        </table>
+      </div>
+      ${r.remark ? `<div class="divider"></div><p class="small"><b>Замечание агента:</b> ${r.remark}</p>` : ''}
+      <div class="divider"></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">${actions}</div>
+    </div>
+    <div id="remarkFormHost"></div>
+  `;
+}
+
+function bind(){
+  if(!r) return;
+  const signBtn = document.getElementById('signBtn');
+  if(signBtn) signBtn.onclick = ()=> IC.esignModal('Отчёт агента '+r.number, ()=>{ r.status='signed'; IC.saveDB(IC.DB); refresh(); });
+  const remarkBtn = document.getElementById('remarkBtn');
+  if(remarkBtn) remarkBtn.onclick = ()=>{
+    document.getElementById('remarkFormHost').innerHTML = `
+      <div class="card">
+        <div class="field"><label class="req">Текст замечания</label><textarea id="remarkText" rows="3" placeholder="Например: исправить сумму взноса..."></textarea></div>
+        <button class="btn btn-primary" id="sendRemarkBtn">Направить замечания в СК «Инсайт»</button>
+      </div>`;
+    document.getElementById('sendRemarkBtn').onclick = ()=>{
+      const txt = document.getElementById('remarkText').value.trim();
+      if(!txt){ IC.toast('Опишите замечание','err'); return; }
+      r.status='remarks'; r.remark = txt; IC.saveDB(IC.DB); IC.toast('Замечания направлены','ok'); refresh();
+    };
+  };
+  const replyBtn = document.getElementById('replyBtn');
+  if(replyBtn) replyBtn.onclick = ()=>{ r.status='to_sign_esign'; IC.saveDB(IC.DB); IC.toast('Изменения согласно замечаниям внесены. Отчёт снова доступен к подписанию.','ok'); refresh(); };
+  const postBtn = document.getElementById('postBtn');
+  if(postBtn) postBtn.onclick = ()=>{ r.status='posted'; IC.saveDB(IC.DB); IC.toast('Отчёт выгружен в 1С, задолженность зафиксирована','ok'); refresh(); };
+}
+
+function refresh(){ IC.layout('reports', renderContent(), {title:'Отчёт агента'}); bind(); }
+refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Сдача денег в СК — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const agent = IC.currentUser();
+const params = new URLSearchParams(location.search);
+
+function unpaidReports(){ return IC.visible(IC.DB.agentReports).filter(r=> ['posted','partially_paid'].includes(r.status)); }
+function unpaidActs(){ return IC.visible(IC.DB.acts).filter(a=> a.status==='signed'); }
+function unpaidContracts(){ return IC.visible(IC.DB.contracts).filter(c=> c.status==='awaiting_payment' || c.status==='overdue'); }
+
+function reportDue(r){
+  const KV_MAP = {OSAGO_FL:10, OSAGO_UL:8, KASKO:15};
+  return r.contractIds.reduce((s,id)=>{ const c=IC.DB.contracts.find(x=>x.id===id); if(!c) return s; const kv=Math.round(c.premium*(KV_MAP[c.product]||10)/100); return s + (c.premium-kv); },0);
+}
+
+function fiscalOptions(){
+  // Порядок фискализации: тип агента определяет доступные варианты сдачи денег в Компанию
+  if(agent.agentType === 'FL'){
+    return [
+      {v:'receipt_a7', l:'Наличными Агенту от Клиента → квитанция нового образца (А7)', note:'Чек направляется на e-mail при поступлении средств в Компанию.'},
+      {v:'cashless_agent', l:'Безналичная оплата от Агента в Компанию', note:'Только при отсутствии квитанции нового образца.'},
+    ];
+  }
+  if(agent.agentType === 'IP' && !agent.hasKKT){
+    return [
+      {v:'receipt_a7', l:'Наличными Агенту от Клиента → квитанция нового образца (А7)', note:'Чек направляется на e-mail при поступлении средств в Компанию.'},
+      {v:'cashless_agent', l:'Безналичная оплата от Агента в Компанию', note:'Используется, если у ИП нет квитанции нового образца.'},
+    ];
+  }
+  return [
+    {v:'kkt_receipt', l:'Наличная оплата / оплата картой → чек ККТ', note:'Пробивается чек контрольно-кассовой техники Агента.'},
+    {v:'cashless_agent', l:'Безналичная оплата от Агента в Компанию', note:'Чек ККТ формируется автоматически при поступлении средств.'},
+  ];
+}
+
+let selectedKind = params.get('report') ? 'report' : (params.get('act') ? 'act' : (params.get('contract') ? 'contract' : 'report'));
+let selectedId = params.get('report') || params.get('act') || params.get('contract') || '';
+
+function optionsForKind(kind){
+  if(kind==='report') return unpaidReports().map(r=>({id:r.id, label:`Отчёт ${r.number} · к перечислению ${IC.money(reportDue(r))}`, amount: reportDue(r)}));
+  if(kind==='act') return unpaidActs().map(a=>({id:a.id, label:`АВР ${a.number} · ${IC.money(a.amount)}`, amount:a.amount}));
+  return unpaidContracts().map(c=>({id:c.id, label:`Договор ${c.number} · ${IC.money(c.premium)}`, amount:c.premium}));
+}
+
+function historyRows(){
+  const list = IC.DB.payments.filter(p=>IC.myAgentIds().includes(p.agentId)).slice().reverse();
+  if(!list.length) return `<tr class="no-hover"><td colspan="5"><div class="empty-state small">Платежей пока нет</div></td></tr>`;
+  return list.map(p=>`<tr class="no-hover">
+    <td class="mono">${p.receiptNo}</td><td>${IC.dateRu(p.date)}</td><td class="mono">${IC.money(p.amount)}</td>
+    <td>${IC.PAYTYPE_LABEL[p.type]||p.type}</td><td><span class="badge badge-green">Проведён</span></td>
+  </tr>`).join('');
+}
+
+function render(){
+  const opts = optionsForKind(selectedKind);
+  const chosen = opts.find(o=>o.id===selectedId) || opts[0];
+  if(chosen) selectedId = chosen.id;
+  const fOpts = fiscalOptions();
+
+  const content = `
+    <div class="grid cols-3">
+      <div class="card" style="grid-column: span 2">
+        <div class="section-title">${IC.icon('wallet')}<h3>Перечисление страховой премии в СК «Инсайт»</h3></div>
+        <div class="field-row">
+          <div class="field"><label>Тип документа</label>
+            <select id="p-kind">
+              <option value="report" ${selectedKind==='report'?'selected':''}>Отчёт агента</option>
+              <option value="act" ${selectedKind==='act'?'selected':''}>Акт выполненных работ</option>
+              <option value="contract" ${selectedKind==='contract'?'selected':''}>Договор (доплата)</option>
+            </select>
+          </div>
+          <div class="field"><label>Документ к оплате</label>
+            <select id="p-doc">${opts.map(o=>`<option value="${o.id}" ${o.id===selectedId?'selected':''}>${o.label}</option>`).join('') || '<option>Нет документов к оплате</option>'}</select>
+          </div>
+        </div>
+        <div class="field"><label class="req">Сумма к перечислению</label><input type="number" id="p-amount" value="${chosen?chosen.amount:0}"></div>
+        <div class="field"><label class="req">Тип оплаты (фискализация)</label>
+          <select id="p-type">${fOpts.map(o=>`<option value="${o.v}">${o.l}</option>`).join('')}</select>
+        </div>
+        <p class="help" id="p-note">${fOpts[0]?fOpts[0].note:''}</p>
+        <button class="btn btn-primary" id="payBtn" ${!chosen?'disabled':''}>${IC.icon('check')} Провести оплату</button>
+        <div id="receiptHost" style="margin-top:18px"></div>
+      </div>
+      <div class="card">
+        <div class="section-title"><h3>Порядок фискализации</h3></div>
+        <p class="small muted">Тип агента: <b>${agent.agentType==='UL'?'ЮЛ':(agent.agentType==='IP'?'ИП':'ФЛ')}</b>${agent.hasKKT?' · есть ККТ':' · без ККТ'}</p>
+        <ul class="small" style="padding-left:18px;color:var(--slate)">
+          <li>Агенты ФЛ и ИП без ККТ — квитанция нового образца, чек направляется на e-mail при поступлении средств.</li>
+          <li>Агенты ЮЛ/ИП с ККТ — выдаётся чек ККТ.</li>
+          <li>Оплата клиентом по интернет-ссылке — чек направляется на e-mail автоматически.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>История платежей</h2></div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>№ квитанции/чека</th><th>Дата</th><th>Сумма</th><th>Тип оплаты</th><th>Статус</th></tr></thead>
+        <tbody>${historyRows()}</tbody>
+      </table></div>
+    </div>
+  `;
+  IC.layout('payments', content, {title:'Сдача денег в СК'});
+
+  document.getElementById('p-kind').onchange = e=>{ selectedKind = e.target.value; selectedId=''; render(); };
+  document.getElementById('p-doc').onchange = e=>{
+    selectedId = e.target.value;
+    const o = opts.find(x=>x.id===selectedId);
+    if(o) document.getElementById('p-amount').value = o.amount;
+  };
+  document.getElementById('p-type').onchange = e=>{
+    const o = fOpts.find(x=>x.v===e.target.value);
+    document.getElementById('p-note').textContent = o?o.note:'';
+  };
+  const payBtn = document.getElementById('payBtn');
+  if(payBtn) payBtn.onclick = ()=>{
+    const amount = +document.getElementById('p-amount').value;
+    const type = document.getElementById('p-type').value;
+    if(!amount || amount<=0){ IC.toast('Укажите сумму платежа','err'); return; }
+    const receiptNo = (type==='kkt_receipt'?'ККТ-':'A7-') + Math.floor(100000+Math.random()*899999);
+    const payment = { id: IC.uid('pay'), agentId: agent.id, date: IC.todayISO(), reportId: selectedKind==='report'?selectedId:null, amount, type, receiptNo, status:'done' };
+    IC.DB.payments.push(payment);
+
+    if(selectedKind==='report'){
+      const r = IC.DB.agentReports.find(x=>x.id===selectedId);
+      if(r){ const due = reportDue(r); r.status = amount >= due ? 'paid' : 'partially_paid'; }
+    } else if(selectedKind==='act'){
+      const a = IC.DB.acts.find(x=>x.id===selectedId);
+      if(a) a.status = 'paid';
+    } else if(selectedKind==='contract'){
+      const c = IC.DB.contracts.find(x=>x.id===selectedId);
+      if(c){ c.paid = true; c.status = 'active'; }
+    }
+    IC.saveDB(IC.DB);
+    document.getElementById('receiptHost').innerHTML = `
+      <div class="receipt">
+        <div class="rline"><span>Документ</span><span><b>${type==='kkt_receipt'?'Кассовый чек':'Квитанция'} № ${receiptNo}</b></span></div>
+        <div class="rline"><span>Дата</span><span>${IC.dateRu(payment.date)}</span></div>
+        <div class="rline"><span>Плательщик</span><span>${agent.name}</span></div>
+        <div class="rline"><span>Сумма</span><span><b>${IC.money(amount)}</b></span></div>
+        <div class="rline"><span>Тип оплаты</span><span>${IC.PAYTYPE_LABEL[type]||type}</span></div>
+        <div class="rline"><span>Получатель</span><span>ООО СК «Инсайт»</span></div>
+      </div>
+      <p class="small muted" style="margin-top:8px">Чек/квитанция сформирован(а) и направлен(а) на e-mail: ${agent.email}</p>
+    `;
+    IC.toast('Оплата проведена, средства зачислены в Компанию','ok');
+    setTimeout(render, 1400);
+  };
+}
+render();
+</script>
+</body>
+</html>

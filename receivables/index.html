@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Дебиторская задолженность (ПДЗ) — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+let tab = 'contracts';
+const ids = IC.myAgentIds();
+
+function overdueContracts(){ return IC.DB.contracts.filter(c=> ids.includes(c.agentId) && c.status==='overdue'); }
+function pdzReportsList(){ return IC.DB.pdzReports.filter(r=> ids.includes(r.agentId)); }
+
+function summaryBlock(){
+  const s = IC.pdzSummary(ids);
+  return `
+    <div class="grid cols-4" style="margin-bottom:16px">
+      <div class="stat-tile"><div class="label">ПДЗ по договорам</div><div class="value warn">${IC.money(s.contractsPdz)}</div></div>
+      <div class="stat-tile"><div class="label">ПДЗ по отчётам</div><div class="value warn">${IC.money(s.reportsPdz)}</div></div>
+      <div class="stat-tile"><div class="label">КЗ по агенту</div><div class="value">${IC.money(s.kz)}</div></div>
+      <div class="stat-tile"><div class="label">Итого ПДЗ</div><div class="value ${s.total>0?'warn':'good'}">${IC.money(s.total)}</div></div>
+    </div>
+    <p class="muted small" style="margin-top:-8px">Формула: ПДЗ = ПДЗ по договорам + ПДЗ по отчётам агента − КЗ по агенту (кредиторская задолженность — поступившие, но не разнесённые на договоры денежные средства).</p>
+  `;
+}
+
+function contractsTab(){
+  const list = overdueContracts();
+  const rows = list.length ? list.map(c=>{
+    const cl = IC.clientById(c.clientId);
+    const days = IC.daysBetween(c.dueDate||c.startDate, IC.todayISO());
+    return `<tr onclick="location.href='../contracts/view.html?id=${c.id}'">
+      <td class="mono">${c.number}</td><td>${IC.PRODUCT_LABEL[c.product]}</td><td>${cl?cl.name:'—'}</td>
+      <td>${IC.dateRu(c.dueDate)}</td><td class="mono">${IC.money(c.premium)}</td><td><span class="badge badge-red">${days} дн. просрочки</span></td>
+    </tr>`;
+  }).join('') : `<tr class="no-hover"><td colspan="6"><div class="empty-state">Просроченных договоров нет</div></td></tr>`;
+  return `
+    <div class="card">
+      <div class="card-head"><h2>Договоры с ПДЗ</h2><span class="muted small">Просрочка свыше 7 дней</span></div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Номер договора</th><th>Продукт</th><th>Страхователь</th><th>Дата планового платежа</th><th>Сумма</th><th>Просрочка</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+}
+
+function reportsTab(){
+  const list = pdzReportsList();
+  const rows = list.length ? list.map(r=>{
+    const agent = IC.agentById(r.agentId);
+    return `<tr class="no-hover">
+      <td class="mono">${r.number}</td>
+      <td>${IC.dateRu(r.createdAt)}</td>
+      <td>${IC.dateRu(r.dueDate)}</td>
+      <td><span class="badge badge-red">${r.overdueDays} дн.</span></td>
+      <td class="mono">${IC.money(r.amount)}</td>
+      <td class="small muted">${agent?agent.name:''}</td>
+      <td><button class="btn btn-outline btn-sm js-detail" data-report="${r.reportRef||''}" data-id="${r.id}">Детализация</button></td>
+    </tr>`;
+  }).join('') : `<tr class="no-hover"><td colspan="7"><div class="empty-state">Отчётов с ПДЗ нет</div></td></tr>`;
+  return `
+    <div class="card">
+      <div class="card-head"><h2>Отчёты с ПДЗ</h2><span class="muted small">Просрочка свыше 7 дней</span></div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Номер отчёта</th><th>Дата создания</th><th>Оплатить до</th><th>Просрочка</th><th>Сумма</th><th>Продавец</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+}
+
+function render(){
+  const content = `
+    ${summaryBlock()}
+    <div class="tabs">
+      <button data-tab="contracts" class="${tab==='contracts'?'active':''}">Договоры</button>
+      <button data-tab="reports" class="${tab==='reports'?'active':''}">Отчёты</button>
+    </div>
+    <div id="tab-body">${tab==='contracts'?contractsTab():reportsTab()}</div>
+    <div class="overlay" id="detailModal">
+      <div class="modal wide">
+        <div class="modal-head"><h2>Детализация по отчёту</h2><button class="modal-close" onclick="IC.closeModal('detailModal')">&times;</button></div>
+        <div id="detailBody"></div>
+      </div>
+    </div>
+  `;
+  IC.layout('receivables', content, {title:'Дебиторская задолженность (ПДЗ)'});
+  document.querySelectorAll('.tabs button').forEach(b=> b.onclick = ()=>{ tab=b.dataset.tab; render(); });
+  document.querySelectorAll('.js-detail').forEach(b=>{
+    b.onclick = ()=>{
+      const pdz = IC.DB.pdzReports.find(x=>x.id===b.dataset.id);
+      const full = IC.DB.agentReports.find(x=>x.number===pdz.number);
+      let body = '';
+      if(full){
+        body = full.contractIds.map(cid=>{
+          const c = IC.DB.contracts.find(x=>x.id===cid); if(!c) return '';
+          const cl = IC.clientById(c.clientId);
+          return `<div class="picker-box filled" style="margin-bottom:8px"><div class="info"><b>${c.number}</b><span>${cl?cl.name:''} · ${IC.PRODUCT_LABEL[c.product]}</span></div><div class="mono">${IC.money(c.premium)}</div></div>`;
+        }).join('');
+      } else {
+        body = `<p class="muted small">Договор-основание для отчёта ${pdz.number} сформирован вне зоны видимости демо-данных.</p>`;
+      }
+      document.getElementById('detailBody').innerHTML = body;
+      IC.openModal('detailModal');
+    };
+  });
+}
+render();
+</script>
+</body>
+</html>

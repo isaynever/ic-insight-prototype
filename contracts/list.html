@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Договоры — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const all = IC.visible(IC.DB.contracts);
+
+function renderRows(list){
+  if(!list.length) return `<tr class="no-hover"><td colspan="7"><div class="empty-state"><div class="big-ic">📄</div>Договоры не найдены</div></td></tr>`;
+  return list.map(c=>{
+    const cl = IC.clientById(c.clientId);
+    const v = IC.vehicleById(c.vehicleId);
+    const agent = IC.agentById(c.agentId);
+    return `<tr onclick="location.href='view.html?id=${c.id}'">
+      <td class="mono">${c.number}</td>
+      <td>${IC.PRODUCT_LABEL[c.product]}</td>
+      <td>${cl?cl.name:'—'}</td>
+      <td>${v? (v.mark+' '+v.model+' · '+v.plate) : '—'}</td>
+      <td class="mono">${IC.money(c.premium)}</td>
+      <td>${IC.badge(IC.CONTRACT_STATUS, c.status)}</td>
+      <td class="small muted">${agent?agent.name:''}</td>
+    </tr>`;
+  }).join('');
+}
+
+function applyFilters(){
+  const num = document.getElementById('f-number').value.trim().toLowerCase();
+  const prod = document.getElementById('f-product').value;
+  const status = document.getElementById('f-status').value;
+  const client = document.getElementById('f-client').value.trim().toLowerCase();
+  let list = all.filter(c=>{
+    if(num && !c.number.toLowerCase().includes(num)) return false;
+    if(prod && c.product !== prod) return false;
+    if(status && c.status !== status) return false;
+    if(client){
+      const cl = IC.clientById(c.clientId);
+      if(!cl || !cl.name.toLowerCase().includes(client)) return false;
+    }
+    return true;
+  });
+  document.getElementById('tbody').innerHTML = renderRows(list);
+  document.getElementById('count').textContent = list.length;
+}
+
+const statusOptions = Object.entries(IC.CONTRACT_STATUS).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('');
+
+const content = `
+  <div class="card-head" style="margin-bottom:14px">
+    <div><span class="muted small">Найдено: <b id="count">${all.length}</b></span></div>
+    <a class="btn btn-primary" href="new.html">${IC.icon('plus')} Новый договор</a>
+  </div>
+  <div class="filters">
+    <div class="field"><label>Номер договора</label><input type="text" id="f-number" placeholder="Например, 0011"></div>
+    <div class="field"><label>Продукт</label>
+      <select id="f-product"><option value="">Все продукты</option>
+        <option value="OSAGO_FL">ОСАГО (ФЛ)</option><option value="OSAGO_UL">ОСАГО (ЮЛ)</option><option value="KASKO">КАСКО Моторс V2</option>
+      </select>
+    </div>
+    <div class="field"><label>Статус</label><select id="f-status"><option value="">Все статусы</option>${statusOptions}</select></div>
+    <div class="field grow2"><label>Страхователь</label><input type="text" id="f-client" placeholder="ФИО / наименование"></div>
+    <button class="btn btn-navy" onclick="applyFilters()">${IC.icon('search')} Поиск</button>
+  </div>
+  <div class="card">
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead><tr><th>Номер</th><th>Продукт</th><th>Страхователь</th><th>ТС</th><th>Премия</th><th>Статус</th><th>Продавец</th></tr></thead>
+        <tbody id="tbody">${renderRows(all)}</tbody>
+      </table>
+    </div>
+  </div>
+`;
+IC.layout('contracts', content, {title:'Договоры'});
+document.getElementById('f-number').addEventListener('input', applyFilters);
+document.getElementById('f-product').addEventListener('change', applyFilters);
+document.getElementById('f-status').addEventListener('change', applyFilters);
+document.getElementById('f-client').addEventListener('input', applyFilters);
+</script>
+</body>
+</html>

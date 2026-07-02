@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Главная — B2B портал агентов</title>
+<link rel="icon" href="assets/img/logo.png">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="assets/js/seed.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const u = IC.currentUser();
+const ids = IC.myAgentIds();
+const myContracts = IC.visible(IC.DB.contracts);
+const activeCount = myContracts.filter(c=>c.status==='active').length;
+const overdueCount = myContracts.filter(c=>c.status==='overdue').length;
+const pdz = IC.pdzSummary(ids);
+const toSignReports = IC.visible(IC.DB.agentReports).filter(r=>r.status==='to_sign_esign');
+const toSignActs = IC.visible(IC.DB.acts).filter(a=>a.status==='to_sign_pep');
+const toSignDs = IC.DB.additionalAgreements.filter(d=> ids.includes(d.agentId) && d.status==='to_sign');
+const premiumSum = myContracts.reduce((s,c)=>s+c.premium,0);
+
+const recentRows = myContracts.slice().sort((a,b)=> b.createdAt.localeCompare(a.createdAt)).slice(0,5).map(c=>{
+  const cl = IC.clientById(c.clientId);
+  return `<tr onclick="location.href='contracts/view.html?id=${c.id}'">
+    <td class="mono">${c.number}</td>
+    <td>${IC.PRODUCT_LABEL[c.product]}</td>
+    <td>${cl?cl.name:'—'}</td>
+    <td class="mono">${IC.money(c.premium)}</td>
+    <td>${IC.badge(IC.CONTRACT_STATUS, c.status)}</td>
+  </tr>`;
+}).join('') || `<tr class="no-hover"><td colspan="5" class="empty-state">Пока нет договоров</td></tr>`;
+
+const toSignList = [
+  ...toSignDs.map(d=>({label:`Доп.соглашение ${d.number}`, href:'agent-agreement/index.html', type:'Агентский договор'})),
+  ...toSignReports.map(r=>({label:`Отчёт агента ${r.number}`, href:'reports/view.html?id='+r.id, type:'Отчёт агента'})),
+  ...toSignActs.map(a=>({label:`АВР ${a.number}`, href:'acts/view.html?id='+a.id, type:'Акт выполненных работ'})),
+];
+const toSignHtml = toSignList.length ? toSignList.map(x=>`
+  <div class="picker-box" style="margin-bottom:10px">
+    <div class="info"><b>${x.label}</b><span>${x.type}</span></div>
+    <a class="btn btn-primary btn-sm" href="${x.href}">Открыть</a>
+  </div>`).join('') : `<div class="empty-state small">Нет документов на подписание</div>`;
+
+const content = `
+  <div class="grid cols-4" style="margin-bottom:18px">
+    <div class="stat-tile"><div class="label">Действующих договоров</div><div class="value good">${activeCount}</div><div class="hint">из ${myContracts.length} всего</div></div>
+    <div class="stat-tile"><div class="label">Начисленная премия</div><div class="value">${IC.money(premiumSum)}</div><div class="hint">по всем договорам</div></div>
+    <div class="stat-tile"><div class="label">ПДЗ, итого</div><div class="value ${pdz.total>0?'warn':'good'}">${IC.money(pdz.total)}</div><div class="hint">формула: договоры + отчёты − КЗ</div></div>
+    <div class="stat-tile"><div class="label">Договоров с просрочкой</div><div class="value ${overdueCount>0?'warn':'good'}">${overdueCount}</div><div class="hint">требуют внимания</div></div>
+  </div>
+
+  <div class="grid cols-3">
+    <div class="card" style="grid-column: span 2">
+      <div class="card-head">
+        <h2>Последние договоры</h2>
+        <a class="btn btn-outline btn-sm" href="contracts/list.html">Все договоры</a>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Номер</th><th>Продукт</th><th>Страхователь</th><th>Премия</th><th>Статус</th></tr></thead>
+          <tbody>${recentRows}</tbody>
+        </table>
+      </div>
+      <div class="divider"></div>
+      <a class="btn btn-primary" href="contracts/new.html">${IC.icon('plus')} Оформить новый договор</a>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>На подписании</h2></div>
+      ${toSignHtml}
+    </div>
+  </div>
+
+  <div class="grid cols-3" style="margin-top:0">
+    <a class="card" style="text-decoration:none;color:inherit" href="payments/index.html">
+      <div class="section-title">${IC.icon('wallet')}<h3>Сдача денег в СК</h3></div>
+      <p class="muted small">Перечисление страховой премии, фискализация платежа, чек/квитанция.</p>
+    </a>
+    <a class="card" style="text-decoration:none;color:inherit" href="receivables/index.html">
+      <div class="section-title">${IC.icon('alert')}<h3>Дебиторская задолженность</h3></div>
+      <p class="muted small">ПДЗ по договорам и отчётам, детализация, сроки оплаты.</p>
+    </a>
+    <a class="card" style="text-decoration:none;color:inherit" href="agent-agreement/index.html">
+      <div class="section-title">${IC.icon('sign')}<h3>Агентский договор</h3></div>
+      <p class="muted small">Комиссионное вознаграждение по продуктам, доп.соглашения, ЭЦП.</p>
+    </a>
+  </div>
+`;
+IC.layout('dashboard', content, {title:'Главная'});
+</script>
+</body>
+</html>

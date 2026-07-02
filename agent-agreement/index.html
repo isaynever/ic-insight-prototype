@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Агентский договор — B2B портал агентов</title>
+<link rel="icon" href="../assets/img/logo.png">
+<link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="../assets/js/seed.js"></script>
+<script src="../assets/js/app.js"></script>
+<script>
+IC.requireAuth();
+const agent = IC.currentUser();
+let tab = 'kv';
+
+function myDs(){ return IC.DB.additionalAgreements.filter(d => IC.myAgentIds().includes(d.agentId)); }
+
+function renderKv(){
+  const rows = IC.DB.commissionSchedule.map(p=>`
+    <tr class="no-hover"><td><b>${p.product}</b></td><td class="mono">${p.kv}%</td><td class="muted small">${p.terms}</td></tr>
+  `).join('');
+  return `
+    <div class="card">
+      <div class="card-head"><h2>Комиссионное вознаграждение по продуктам</h2></div>
+      <p class="muted small">Приложение №1 к Агентскому договору ${agent.role==='agent'?('№ АГД-'+agent.ikp):''} — актуальный перечень продуктов с размером КВ.</p>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th>Продукт</th><th>% КВ</th><th>Условия</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function dsCard(d){
+  const isToSign = d.status === 'to_sign';
+  const isManual = d.status === 'to_sign_manual';
+  return `
+    <div class="card">
+      <div class="card-head">
+        <div><b>${d.number}</b><div class="small muted">${d.title}</div></div>
+        ${IC.badge(IC.DS_STATUS, d.status)}
+      </div>
+      <div class="kv-list">
+        <div class="row"><span>Дата формирования</span><span>${IC.dateRu(d.date)}</span></div>
+        ${d.signedAt ? `<div class="row"><span>Дата подписания</span><span>${IC.dateRu(d.signedAt)}</span></div>` : ''}
+      </div>
+      ${isToSign ? `<div class="divider"></div><button class="btn btn-primary btn-block js-sign-esign" data-id="${d.id}">${IC.icon('sign')} Подписать ЭЦП</button>` : ''}
+      ${isManual ? `<div class="divider"></div><p class="small muted">Оригинал доп.соглашения для подписания вручную предоставляет куратор.</p>` : ''}
+    </div>`;
+}
+
+function renderDs(){
+  const list = myDs();
+  const esign = list.filter(d=>d.method==='esign' && d.status!=='signed');
+  const manual = list.filter(d=>d.method==='manual' && d.status!=='signed');
+  const signed = list.filter(d=>d.status==='signed');
+  return `
+    <div class="grid cols-3">
+      <div>
+        <h3>К подписанию ЭЦП ${esign.length?`<span class="indicator"></span>`:''}</h3>
+        ${esign.length ? esign.map(dsCard).join('') : `<div class="card"><div class="empty-state small">Нет документов к подписанию</div></div>`}
+      </div>
+      <div>
+        <h3>К подписанию вручную</h3>
+        ${manual.length ? manual.map(dsCard).join('') : `<div class="card"><div class="empty-state small">Нет документов</div></div>`}
+      </div>
+      <div>
+        <h3>Подписанные</h3>
+        ${signed.length ? signed.map(dsCard).join('') : `<div class="card"><div class="empty-state small">Пока нет подписанных ДС</div></div>`}
+      </div>
+    </div>`;
+}
+
+function render(){
+  const content = `
+    <div class="tabs">
+      <button data-tab="kv" class="${tab==='kv'?'active':''}">Комиссионное вознаграждение</button>
+      <button data-tab="ds" class="${tab==='ds'?'active':''}">Дополнительные соглашения</button>
+    </div>
+    <div id="tab-body">${tab==='kv'?renderKv():renderDs()}</div>
+  `;
+  IC.layout('agent-agreement', content, {title:'Агентский договор'});
+  document.querySelectorAll('.tabs button').forEach(b=> b.onclick = ()=>{ tab=b.dataset.tab; render(); });
+  document.querySelectorAll('.js-sign-esign').forEach(b=>{
+    b.onclick = ()=>{
+      const d = IC.DB.additionalAgreements.find(x=>x.id===b.dataset.id);
+      IC.esignModal(d.number+' — '+d.title, ()=>{
+        d.status = 'signed'; d.signedAt = IC.todayISO();
+        IC.saveDB(IC.DB);
+        render();
+      });
+    };
+  });
+}
+render();
+</script>
+</body>
+</html>
